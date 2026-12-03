@@ -32,6 +32,17 @@ library dependency. patchelf changes only this project-built shim. It never
 modifies an Epic binary or system library. No Wine or XWayland package is a hard
 runtime dependency of this package. GTK's X11 ABI dependencies remain valid.
 
+Newer Epic builds use `ksni` and expose a StatusNotifierItem and DBusMenu on the
+session bus. The wrapper starts a per-launcher menu helper and a process-local
+D-Bus adapter which identifies the `ksni` connection from ELF symbols and its
+call stack. The helper adds the Proton action and relays the original menu.
+If the helper is unavailable, the original watcher receives the registration;
+if it exits after registration, a monitor attempts to restore the original
+named item. A path-only registration stays on the original watcher because it
+cannot be recovered from another connection. Epic's executable remains unchanged.
+Upstream binary changes may invalidate the symbol or protocol assumptions: the
+packaged-launcher test is a release gate rather than a static string check.
+
 On KDE sessions the wrapper defaults `GTK_USE_PORTAL` to `1`, unless explicitly
 set, allowing GTK3 native file choosers to use the desktop's FileChooser portal.
 This requires a working portal and configured backend; the variable is also

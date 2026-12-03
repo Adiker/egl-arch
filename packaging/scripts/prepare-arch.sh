@@ -23,8 +23,11 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/egl-arch" "$out_dir"
 (
   cd "$repo_root"
-  tar -cf - LICENSE README.md libexec tray proton-gui/src \
-    proton-gui/Cargo.toml proton-gui/Cargo.lock data tests docs/arch-port.md
+  tar --exclude='*/__pycache__' --exclude='*.pyc' -cf - LICENSE README.md libexec tray proton-gui/src \
+    proton-gui/Cargo.toml proton-gui/Cargo.lock data tests docs/arch-port.md \
+    experiments/tray-proxy/check-fragments.c experiments/tray-proxy/child-identity.c \
+    experiments/tray-proxy/child-identity.py experiments/tray-proxy/fake-item.py \
+    experiments/tray-proxy/watcher-log.py
 ) | tar -xf - -C "$stage/egl-arch"
 # Git does not retain empty directories (e.g. ones left after removing Fedora
 # units). Do not let them change the snapshot between this tree and a checkout.

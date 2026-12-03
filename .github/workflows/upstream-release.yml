@@ -48,7 +48,7 @@ jobs:
         run: >-
           pacman -Syu --noconfirm --needed git rust gtk3 gtk4 libadwaita
           webkit2gtk-4.1 libsoup3 libayatana-appindicator libnotify xdg-utils
-          patchelf desktop-file-utils namcap shellcheck python
+          patchelf desktop-file-utils namcap shellcheck python python-gobject xorg-server-xvfb xorg-xauth xdotool
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m unittest discover -s packaging/tests -v
-          shellcheck -s bash libexec/egl-proton-hook packaging/scripts/*.sh tests/*.sh tray/build.sh
+          shellcheck -s bash libexec/egl-proton-hook packaging/scripts/*.sh tests/*.sh tray/build.sh tray/build-ksni.sh
           shellcheck -s sh libexec/egl-proton-router libexec/egl-launch
           cd build/arch
           runuser -u builder -- makepkg --verifysource
@@ -86,6 +86,7 @@ jobs:
           if grep -q 'not found' /tmp/linkage.txt; then exit 1; fi
           profile=$(mktemp -d)
           env HOME="$profile" XDG_CONFIG_HOME="$profile/config" XDG_STATE_HOME="$profile/state" egl-proton --list
+          runuser -u builder -- env EGL_PACKAGE_TEST_REAL_CHOOSER=1 tests/packaged-tray-test.sh
           python packaging/scripts/upstream-release.py manifest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
