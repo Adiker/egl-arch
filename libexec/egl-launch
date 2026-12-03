@@ -27,6 +27,46 @@ esac
 # Watch future runtime downloads for this login, without enabling global units.
 systemctl --user start egl-fedora-proton-hook.path >/dev/null 2>&1 || true
 
+# Newer Epic builds use a native StatusNotifierItem rather than Ayatana.
+# Prepare a private helper; if it cannot start, retain Epic's original tray.
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] &&
+   [ -x /usr/lib/epic-games-launcher/egl-ksni-proxy ] &&
+   [ -r /usr/lib/epic-games-launcher/tray/libegl-ksni-proxy.so ]; then
+  EGL_PROXY_RUNTIME_DIR=$(mktemp -d "${XDG_RUNTIME_DIR}/egl-tray.XXXXXXXX" 2>/dev/null) || EGL_PROXY_RUNTIME_DIR=
+  if [ -n "$EGL_PROXY_RUNTIME_DIR" ]; then
+    EGL_INLINE_HELPER_SOCKET=$EGL_PROXY_RUNTIME_DIR/helper.sock
+    EGL_INLINE_PROXY_SOCKET=$EGL_PROXY_RUNTIME_DIR/bus.sock
+    EGL_INLINE_WATCHER_ALIAS=org.kde.StatusNotifierWatch$(printf '%02x' "$(( $$ % 256 ))")
+    EGL_PROXY_ITEM_NAME=org.egl.TrayProxy.p$$
+    EGL_PROXY_LAUNCHER_PID=$$
+    export EGL_PROXY_RUNTIME_DIR EGL_INLINE_HELPER_SOCKET EGL_INLINE_PROXY_SOCKET
+    export EGL_INLINE_WATCHER_ALIAS EGL_PROXY_ITEM_NAME EGL_PROXY_LAUNCHER_PID
+    ( unset LD_LIBRARY_PATH; exec /usr/lib/epic-games-launcher/egl-ksni-proxy ) >/dev/null 2>&1 &
+    egl_helper=$!
+    egl_tries=0
+    while [ ! -S "$EGL_INLINE_HELPER_SOCKET" ] && kill -0 "$egl_helper" 2>/dev/null && [ "$egl_tries" -lt 60 ]; do
+      sleep 0.05
+      egl_tries=$((egl_tries + 1))
+    done
+    if [ -S "$EGL_INLINE_HELPER_SOCKET" ] && kill -0 "$egl_helper" 2>/dev/null; then
+      unset EGL_PREVIOUS_LD_PRELOAD
+      if [ "${LD_PRELOAD+x}" = x ]; then
+        EGL_PREVIOUS_LD_PRELOAD=$LD_PRELOAD
+        export EGL_PREVIOUS_LD_PRELOAD
+      fi
+      LD_PRELOAD=${LD_PRELOAD:+$LD_PRELOAD:}/usr/lib/epic-games-launcher/tray/libegl-ksni-proxy.so
+      export LD_PRELOAD
+    else
+      kill "$egl_helper" 2>/dev/null || true
+      wait "$egl_helper" 2>/dev/null || true
+      rm -f -- "$EGL_INLINE_HELPER_SOCKET" "$EGL_INLINE_PROXY_SOCKET"
+      rmdir "$EGL_PROXY_RUNTIME_DIR" 2>/dev/null || true
+      unset EGL_PROXY_RUNTIME_DIR EGL_INLINE_HELPER_SOCKET EGL_INLINE_PROXY_SOCKET
+      unset EGL_INLINE_WATCHER_ALIAS EGL_PROXY_ITEM_NAME EGL_PROXY_LAUNCHER_PID
+    fi
+  fi
+fi
+
 # GTK selects X11 only if it cannot open Wayland. Explicit user overrides work.
 GDK_BACKEND=${GDK_BACKEND:-wayland,x11}
 # Only our tray shim belongs here. The original ELF RUNPATH locates Epic's EOS

@@ -90,6 +90,9 @@ Plasma panel does not depend on refreshing a previously missing themed icon.
 Open **Choose Proton for games** in Epic's tray menu, use **Choose Proton** in
 the launcher's desktop action, or run `egl-proton`. The window is intentionally
 hidden as a separate application-menu item. English and Russian UI are retained.
+The tray integration supports Epic's newer StatusNotifierItem menu and its
+older Ayatana menu. If the helper cannot start, Epic keeps its original tray;
+the desktop action and `egl-proton` remain available.
 
 Choose one Proton for all games or a separate build for each installed game.
 Steam libraries, ProtonPlus directories and system compatibility tools are

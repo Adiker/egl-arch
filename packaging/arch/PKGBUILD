@@ -2,7 +2,7 @@
 # Unofficial native Epic Games Launcher Preview; upstream binaries are unmodified.
 pkgname=epic-games-launcher-proton-bin
 pkgver=0.127.0
-pkgrel=1
+pkgrel=2
 _epic_gitrev=c5cf008
 pkgdesc='Native Epic Games Launcher Preview with per-game Proton selection'
 arch=('x86_64')
@@ -11,11 +11,12 @@ license=('MIT' 'LicenseRef-Proprietary')
 depends=(
   'bash' 'cairo' 'coreutils' 'dbus' 'dconf' 'gawk' 'gdk-pixbuf2' 'glib2'
   'glibc' 'gtk3' 'gtk4' 'hicolor-icon-theme' 'libadwaita'
-  'libayatana-appindicator' 'libgcc' 'libnotify' 'libsoup3' 'libstdc++'
+  'libayatana-appindicator' 'libelf' 'libgcc' 'libnotify' 'libsoup3' 'libstdc++'
+  'python-gobject'
   'libx11' 'systemd' 'util-linux' 'webkit2gtk-4.1' 'xdg-utils'
 )
 makedepends=('rust' 'patchelf')
-checkdepends=('desktop-file-utils')
+checkdepends=('desktop-file-utils' 'xorg-server-xvfb')
 provides=("epic-games-launcher=$pkgver")
 conflicts=('epic-games-launcher' 'epic-games-launcher-bin')
 # Preserve Epic's ELF bytes, debug information and original RUNPATHs.
@@ -27,7 +28,7 @@ source=(
 noextract=("EpicGamesLauncher-${pkgver}+g${_epic_gitrev}-${CARCH}.deb")
 sha256sums=(
   '2709d617a9d12817633a03eaef7d710ff106ad25b84618681b7c9b69ad03e041'
-  'b3be787f9521a3c8971c7dc6ab36aedb1636e8be70315e37038681bf825e1614' # port sources
+  '34e1a599fbe637153861ef7dcf9e55af8acb76ebc0380fb94c1c458f4228e7de' # port sources
 )
 
 prepare() {
@@ -48,6 +49,7 @@ prepare() {
 build() {
   cd egl-arch
   tray/build.sh tray-build
+  tray/build-ksni.sh tray-build
   cd proton-gui
   export CARGO_HOME="$srcdir/cargo-home"
   cargo build --release --offline --locked
@@ -57,6 +59,15 @@ check() {
   cd egl-arch
   tests/proton-hook-test.sh
   tests/launcher-wrapper-test.sh
+  tests/experiment-probe-test.sh
+  tests/experiment-child-identity.sh
+  tests/experiment-transport.sh
+  tests/experiment-multiple.sh
+  tests/experiment-menu-contract.sh
+  tests/experiment-tray-proxy.sh "$srcdir/appdir/usr/bin/EpicGamesLauncher"
+  tests/experiment-helper-crash.sh "$srcdir/appdir/usr/bin/EpicGamesLauncher"
+  EGL_EXPERIMENT_SKIP_HELPER=1 tests/experiment-helper-crash.sh "$srcdir/appdir/usr/bin/EpicGamesLauncher"
+  EGL_TEST_REJECT_PROXY=1 tests/experiment-helper-crash.sh "$srcdir/appdir/usr/bin/EpicGamesLauncher"
   export CARGO_HOME="$srcdir/cargo-home"
   cargo test --manifest-path proton-gui/Cargo.toml --release --offline --locked
   desktop-file-validate data/applications/*.desktop
@@ -77,12 +88,14 @@ package() {
   install -Dm755 libexec/egl-launch "$pkgdir/usr/bin/epic-games-launcher"
   ln -s epic-games-launcher "$pkgdir/usr/bin/EpicGamesLauncher"
   local script
-  for script in egl-proton-hook egl-proton-router; do
+  for script in egl-proton-hook egl-proton-router egl-ksni-proxy; do
     install -Dm755 "libexec/$script" "$pkgdir/usr/lib/epic-games-launcher/$script"
   done
   install -Dm755 proton-gui/target/release/egl-proton "$pkgdir/usr/bin/egl-proton"
   install -Dsm755 tray-build/libayatana-appindicator3.so.1 \
     "$pkgdir/usr/lib/epic-games-launcher/tray/libayatana-appindicator3.so.1"
+  install -Dsm755 tray-build/libegl-ksni-proxy.so \
+    "$pkgdir/usr/lib/epic-games-launcher/tray/libegl-ksni-proxy.so"
   local unit
   for unit in data/systemd/user/*; do
     install -Dm644 "$unit" "$pkgdir/usr/lib/systemd/user/${unit##*/}"

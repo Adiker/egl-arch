@@ -57,4 +57,22 @@ done
 env -u GTK_USE_PORTAL PATH="$work/bin:$PATH" XDG_CURRENT_DESKTOP=NOTKDE \
   "$work/wrapper" >"$work/portal" || [[ $? == 37 ]]
 [[ $(tail -n1 "$work/portal") == 'portal=<unset>' ]]
+mkdir -p "$work/runtime" "$work/tray"
+cat >"$work/failed-helper" <<'SH'
+#!/bin/sh
+exit 1
+SH
+chmod 755 "$work/failed-helper"
+touch "$work/tray/libegl-ksni-proxy.so"
+sed -e "s|/usr/lib/epic-games-launcher/egl-proton-hook|$work/hook|" \
+  -e "s|/usr/lib/epic-games-launcher/egl-ksni-proxy|$work/failed-helper|" \
+  -e "s|/usr/lib/epic-games-launcher/tray/libegl-ksni-proxy.so|$work/tray/libegl-ksni-proxy.so|" \
+  -e "s|/opt/epic-games-launcher/bin/EpicGamesLauncher|$work/launcher|" \
+  "$repo_root/libexec/egl-launch" >"$work/failing-wrapper"
+chmod 755 "$work/failing-wrapper"
+status=0
+env -u LD_PRELOAD PATH="$work/bin:$PATH" XDG_RUNTIME_DIR="$work/runtime" DBUS_SESSION_BUS_ADDRESS=unix:path=/missing \
+  "$work/failing-wrapper" >"$work/fallback" || status=$?
+[[ $status == 37 ]]
+[[ -z $(find "$work/runtime" -mindepth 1 -maxdepth 1 -print -quit) ]]
 echo 'ok: Wayland, arguments, AppImage isolation, portal selection and overrides, hook failure and exit status'

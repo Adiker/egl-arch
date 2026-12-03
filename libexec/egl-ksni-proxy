@@ -1,0 +1,535 @@
+#!/usr/bin/env python3
+import os, re, select, signal, socket, stat, subprocess, threading
+from gi.repository import Gio, GLib
+
+loop = GLib.MainLoop()
+state = {}
+watcher_alias = os.environ.get(
+    "EGL_INLINE_WATCHER_ALIAS", "org.kde.StatusNotifierWatchex"
+)
+proxy_name = os.environ.get("EGL_PROXY_ITEM_NAME", "org.egl.ProxyItem")
+watch = """<node><interface name="org.kde.StatusNotifierWatcher"><method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method><property name="IsStatusNotifierHostRegistered" type="b" access="read"/><property name="ProtocolVersion" type="i" access="read"/><property name="RegisteredStatusNotifierItems" type="as" access="read"/></interface></node>"""
+sni = """<node><interface name="org.kde.StatusNotifierItem"><method name="ProvideXdgActivationToken"><arg type="s" direction="in"/></method><method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method><method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method><method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method><method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method><property name="Menu" type="o" access="read"/><property name="Id" type="s" access="read"/><property name="Title" type="s" access="read"/><property name="Category" type="s" access="read"/><property name="Status" type="s" access="read"/><property name="IconName" type="s" access="read"/><property name="IconPixmap" type="a(iiay)" access="read"/><property name="OverlayIconName" type="s" access="read"/><property name="OverlayIconPixmap" type="a(iiay)" access="read"/><property name="AttentionIconName" type="s" access="read"/><property name="AttentionIconPixmap" type="a(iiay)" access="read"/><property name="AttentionMovieName" type="s" access="read"/><property name="IconThemePath" type="s" access="read"/><property name="ToolTip" type="(sa(iiay)ss)" access="read"/><property name="ItemIsMenu" type="b" access="read"/><property name="WindowId" type="i" access="read"/><signal name="NewStatus"><arg type="s"/></signal><signal name="NewIcon"/><signal name="NewAttentionIcon"/><signal name="NewOverlayIcon"/><signal name="NewToolTip"/><signal name="NewTitle"/></interface></node>"""
+menu = """<node><interface name="com.canonical.dbusmenu"><method name="GetLayout"><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="as" direction="in"/><arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/></method><method name="Event"><arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/><arg type="u" direction="in"/></method><method name="AboutToShow"><arg type="i" direction="in"/><arg type="b" direction="out"/></method><method name="GetProperty"><arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method><method name="GetGroupProperties"><arg type="ai" direction="in"/><arg type="as" direction="in"/><arg type="a(ia{sv})" direction="out"/></method><method name="EventGroup"><arg type="a(isvu)" direction="in"/><arg type="ai" direction="out"/></method><method name="AboutToShowGroup"><arg type="ai" direction="in"/><arg type="ai" direction="out"/><arg type="ai" direction="out"/></method><property name="Version" type="u" access="read"/><property name="TextDirection" type="s" access="read"/><property name="Status" type="s" access="read"/><property name="IconThemePath" type="as" access="read"/><signal name="LayoutUpdated"><arg type="u"/><arg type="i"/></signal><signal name="ItemsPropertiesUpdated"><arg type="a(ia{sv})"/><arg type="a(ias)"/></signal></interface></node>"""
+I = Gio.DBusNodeInfo.new_for_xml
+watch_info = I(watch).interfaces[0]
+sni_info = I(sni).interfaces[0]
+menu_info = I(menu).interfaces[0]
+ITEM = 2147483000
+
+
+def prop(c, s, p, i, n):
+    if i == "org.kde.StatusNotifierItem" and n == "Menu":
+        return GLib.Variant("o", "/MenuBar")
+    path = (
+        state["sni_path"] if i == "org.kde.StatusNotifierItem" else state["menu_path"]
+    )
+    try:
+        reply = c.call_sync(
+            state["source"],
+            path,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", (i, n)),
+            GLib.VariantType.new("(v)"),
+            0,
+            2000,
+            None,
+        )
+        return reply.get_child_value(0).get_variant()
+    except GLib.Error as e:
+        print("PROPERTY ERROR", n, e, flush=True)
+        return None
+
+
+def chooser():
+    cmd = "egl-proton"
+    try:
+        subprocess.Popen(
+            [cmd],
+            env={k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"},
+        )
+        print("PROTON ACTIVATED", flush=True)
+    except OSError as e:
+        print("CHOOSER ERROR", e, flush=True)
+
+
+def choice_properties(requested):
+    lang = next(
+        (
+            os.environ.get(k, "")
+            for k in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG")
+            if os.environ.get(k)
+        ),
+        "",
+    )
+    label = (
+        "Выбрать Proton для игр" if lang.startswith("ru") else "Choose Proton for games"
+    )
+    values = {
+        "label": GLib.Variant("s", label),
+        "enabled": GLib.Variant("b", True),
+        "visible": GLib.Variant("b", True),
+        "type": GLib.Variant("s", "standard"),
+        "children-display": GLib.Variant("s", ""),
+        "toggle-type": GLib.Variant("s", ""),
+        "toggle-state": GLib.Variant("i", -1),
+        "icon-name": GLib.Variant("s", ""),
+        "shortcut": GLib.Variant("aas", []),
+        "disposition": GLib.Variant("s", "normal"),
+    }
+    return {
+        key: value for key, value in values.items() if not requested or key in requested
+    }
+
+
+def choice_node(requested):
+    return GLib.Variant("(ia{sv}av)", (ITEM, choice_properties(requested), []))
+
+
+def forward(c, s, p, i, m, args, inv):
+    ismenu = i == "com.canonical.dbusmenu"
+    values = args.unpack() if args else ()
+    if ismenu and m == "Event" and values[0] == ITEM:
+        if values[1] == "clicked":
+            chooser()
+        inv.return_value(None)
+        return
+    if ismenu and m == "GetProperty" and values[0] == ITEM:
+        props = choice_properties([values[1]])
+        if values[1] not in props:
+            inv.return_dbus_error(
+                "com.canonical.dbusmenu.Error.UnknownProperty", "Unknown property"
+            )
+            return
+        inv.return_value(GLib.Variant("(v)", (props[values[1]],)))
+        return
+    if ismenu and m == "AboutToShow" and values[0] == ITEM:
+        inv.return_value(GLib.Variant("(b)", (False,)))
+        return
+    if ismenu and m == "GetLayout" and values[0] == ITEM:
+        inv.return_value(
+            GLib.Variant.new_tuple(
+                GLib.Variant("u", state.get("revision", 0)), choice_node(values[2])
+            )
+        )
+        return
+    if ismenu and m == "EventGroup":
+        events = args.get_child_value(0)
+        original = []
+        for index in range(events.n_children()):
+            item = events.get_child_value(index)
+            if item.get_child_value(0).get_int32() == ITEM:
+                if item.get_child_value(1).get_string() == "clicked":
+                    chooser()
+            else:
+                original.append(item)
+        if not original:
+            inv.return_value(GLib.Variant("(ai)", ([],)))
+            return
+        args = GLib.Variant.new_tuple(
+            GLib.Variant.new_array(GLib.VariantType.new("(isvu)"), original)
+        )
+    if ismenu and m == "AboutToShowGroup":
+        original = [item for item in values[0] if item != ITEM]
+        if not original:
+            inv.return_value(GLib.Variant("(aiai)", ([], [])))
+            return
+        args = GLib.Variant("(ai)", (original,))
+    include_choice = (
+        ismenu and m == "GetGroupProperties" and (not values[0] or ITEM in values[0])
+    )
+    if include_choice:
+        original = [item for item in values[0] if item != ITEM]
+        if values[0] and not original:
+            inv.return_value(
+                GLib.Variant("(a(ia{sv}))", ([(ITEM, choice_properties(values[1]))],))
+            )
+            return
+        args = GLib.Variant("(aias)", (original, values[1]))
+    path = (
+        state["sni_path"] if i == "org.kde.StatusNotifierItem" else state["menu_path"]
+    )
+
+    def done(c, r, _):
+        try:
+            reply = c.call_finish(r)
+            if ismenu and m == "GetLayout" and values[0] == 0 and values[1] != 0:
+                root = reply.get_child_value(1)
+                old = root.get_child_value(2)
+
+                def contains_choice_id(node):
+                    unpacked = node.unpack()
+
+                    def walk(item):
+                        return item[0] == ITEM or any(walk(child) for child in item[2])
+
+                    return walk(unpacked)
+
+                if contains_choice_id(root):
+                    raise RuntimeError("Epic reused the reserved Proton menu ID")
+                state["revision"] = reply.get_child_value(0).get_uint32()
+                arr = GLib.Variant.new_array(
+                    GLib.VariantType.new("v"),
+                    [GLib.Variant.new_variant(choice_node(values[2]))]
+                    + [old.get_child_value(x) for x in range(old.n_children())],
+                )
+                newroot = GLib.Variant.new_tuple(
+                    root.get_child_value(0), root.get_child_value(1), arr
+                )
+                reply = GLib.Variant.new_tuple(reply.get_child_value(0), newroot)
+            elif include_choice:
+                old = reply.get_child_value(0)
+                choice = GLib.Variant("(ia{sv})", (ITEM, choice_properties(values[1])))
+                arr = GLib.Variant.new_array(
+                    GLib.VariantType.new("(ia{sv})"),
+                    [old.get_child_value(x) for x in range(old.n_children())]
+                    + [choice],
+                )
+                reply = GLib.Variant.new_tuple(arr)
+            inv.return_value(reply)
+        except Exception as e:
+            print("FORWARD ERROR", m, e, flush=True)
+            inv.return_dbus_error("org.egl.Proxy.Error", str(e))
+            if ismenu and m == "GetLayout":
+                loop.quit()
+
+    c.call(
+        state["source"],
+        path,
+        i,
+        m,
+        args,
+        None,
+        Gio.DBusCallFlags.NONE,
+        4000,
+        None,
+        done,
+        None,
+    )
+
+
+def subscribe_menu(c, path):
+    state["menu_path"] = path
+    if state.get("source_subscriptions"):
+        return
+    # Subscribe to the source connection before Menu changes so a new path's
+    # first LayoutUpdated cannot race a later D-Bus AddMatch request.
+    state["source_subscriptions"] = [
+        c.signal_subscribe(
+            state["source"],
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            None,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            relay_signal,
+            None,
+        ),
+        c.signal_subscribe(
+            state["source"],
+            "com.canonical.dbusmenu",
+            None,
+            None,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            relay_signal,
+            None,
+        ),
+    ]
+
+
+def relay_signal(c, sender, path, iface, name, params, _):
+    if path not in (state["sni_path"], state["menu_path"]):
+        return
+    target = "/StatusNotifierItem" if path == state["sni_path"] else "/MenuBar"
+    try:
+        if (
+            target == "/StatusNotifierItem"
+            and iface == "org.freedesktop.DBus.Properties"
+            and name == "PropertiesChanged"
+        ):
+            target_iface = params.get_child_value(0).get_string()
+            changes = params.get_child_value(1)
+            invalidated = params.get_child_value(2).unpack()
+            properties = {}
+            for index in range(changes.n_children()):
+                entry = changes.get_child_value(index)
+                properties[entry.get_child_value(0).get_string()] = (
+                    entry.get_child_value(1).get_variant()
+                )
+            if target_iface == "org.kde.StatusNotifierItem" and (
+                "Menu" in properties or "Menu" in invalidated
+            ):
+                if "Menu" in properties:
+                    new_path = properties["Menu"].get_string()
+                    properties["Menu"] = GLib.Variant("o", "/MenuBar")
+                else:
+                    reply = c.call_sync(
+                        state["source"],
+                        state["sni_path"],
+                        "org.freedesktop.DBus.Properties",
+                        "Get",
+                        GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Menu")),
+                        GLib.VariantType.new("(v)"),
+                        Gio.DBusCallFlags.NONE,
+                        3000,
+                        None,
+                    )
+                    new_path = reply.unpack()[0]
+                if new_path != state["menu_path"]:
+                    subscribe_menu(c, new_path)
+                params = GLib.Variant(
+                    "(sa{sv}as)", (target_iface, properties, invalidated)
+                )
+        c.emit_signal(None, target, iface, name, params)
+    except (GLib.Error, ValueError, TypeError) as e:
+        print("SIGNAL ERROR", name, e, flush=True)
+        loop.quit()
+
+
+def lost_source(_c, _s, _p, _i, _n, params, _):
+    name, old, new = params.unpack()
+    if name == state.get("source") and old and not new:
+        print("SOURCE DISCONNECTED", name, flush=True)
+        loop.quit()
+
+
+def registration(c, s, p, i, m, args, inv):
+    global ITEM
+    print("REGISTER", s, args.unpack(), flush=True)
+    try:
+        if state.get("registered"):
+            raise RuntimeError("multiple status notifier items are not supported")
+        original = args.unpack()[0]
+        if original.startswith("/"):
+            state["source"] = s
+            state["sni_path"] = original
+        else:
+            state["source"] = original
+            state["sni_path"] = "/StatusNotifierItem"
+        v = c.call_sync(
+            state["source"],
+            state["sni_path"],
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Menu")),
+            GLib.VariantType.new("(v)"),
+            0,
+            3000,
+            None,
+        )
+        state["menu_path"] = v.unpack()[0]
+        process = c.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetConnectionUnixProcessID",
+            GLib.Variant("(s)", (state["source"],)),
+            GLib.VariantType.new("(u)"),
+            0,
+            3000,
+            None,
+        ).unpack()[0]
+        print("DBUS PID", process, "ITEM NAME", state["source"], flush=True)
+        if os.environ.get("EGL_EXPERIMENT_CHECK_PID"):
+            match = re.fullmatch(
+                r"org\.kde\.StatusNotifierItem-(\d+)-\d+", state["source"]
+            )
+            if not match or int(match.group(1)) != process:
+                raise RuntimeError("D-Bus peer PID differs from the original item PID")
+        layout = c.call_sync(
+            state["source"],
+            state["menu_path"],
+            "com.canonical.dbusmenu",
+            "GetLayout",
+            GLib.Variant("(iias)", (0, -1, [])),
+            GLib.VariantType.new("(u(ia{sv}av))"),
+            Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        ).unpack()[1]
+
+        def identifiers(node):
+            return {node[0]}.union(*(identifiers(child) for child in node[2]))
+
+        used = identifiers(layout)
+        while ITEM in used and ITEM > 0:
+            ITEM -= 1
+        if ITEM <= 0:
+            raise RuntimeError("no unused menu ID available")
+        state["registered"] = True
+        c.signal_subscribe(
+            state["source"],
+            "org.kde.StatusNotifierItem",
+            None,
+            state["sni_path"],
+            None,
+            Gio.DBusSignalFlags.NONE,
+            relay_signal,
+            None,
+        )
+        subscribe_menu(c, state["menu_path"])
+        c.signal_subscribe(
+            "org.freedesktop.DBus",
+            "org.freedesktop.DBus",
+            "NameOwnerChanged",
+            "/org/freedesktop/DBus",
+            state["source"],
+            Gio.DBusSignalFlags.NONE,
+            lost_source,
+            None,
+        )
+        c.register_object("/StatusNotifierItem", sni_info, forward, prop, None)
+        c.register_object("/MenuBar", menu_info, forward, prop, None)
+
+        def registered(connection, result, _):
+            try:
+                connection.call_finish(result)
+                inv.return_value(None)
+            except GLib.Error as error:
+                print("WATCHER REGISTER ERROR", error, flush=True)
+                # Keep the source service alive while the monitor restores it.
+                inv.return_value(None)
+                loop.quit()
+
+        c.call(
+            "org.kde.StatusNotifierWatcher",
+            "/StatusNotifierWatcher",
+            "org.kde.StatusNotifierWatcher",
+            "RegisterStatusNotifierItem",
+            GLib.Variant("(s)", (proxy_name,)),
+            None,
+            0,
+            3000,
+            None,
+            registered,
+            None,
+        )
+    except Exception as e:
+        print("REGISTER ERROR", e, flush=True)
+        # A registration error would cause ksni to discard its source item.
+        inv.return_value(None)
+        loop.quit()
+
+
+def wprop(c, s, p, i, n):
+    return {
+        "IsStatusNotifierHostRegistered": GLib.Variant("b", True),
+        "ProtocolVersion": GLib.Variant("i", 0),
+        "RegisteredStatusNotifierItems": GLib.Variant("as", []),
+    }[n]
+
+
+def update_ready():
+    if (
+        state.get("alias_ready")
+        and state.get("item_ready")
+        and not state.get("ready_socket")
+    ):
+        path = os.environ.get("EGL_INLINE_HELPER_SOCKET")
+        if not path:
+            print("HELPER SOCKET MISSING", flush=True)
+            loop.quit()
+            return
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        sock.bind(path)
+        os.chmod(path, 0o600)
+        state["ready_socket"] = sock
+        state["ready_stat"] = os.lstat(path)
+        print("READY", flush=True)
+
+
+def item_acquired(_c, _name):
+    state["item_ready"] = True
+    update_ready()
+
+
+def item_lost(_c, _name):
+    print("PROXY ITEM NAME LOST", flush=True)
+    loop.quit()
+
+
+def alias_acquired(_c, _name):
+    state["alias_ready"] = True
+    update_ready()
+
+
+def alias_lost(_c, _name):
+    print("WATCHER NAME LOST", flush=True)
+    loop.quit()
+
+
+def acquired(c, n):
+    c.register_object("/StatusNotifierWatcher", watch_info, registration, wprop, None)
+    Gio.bus_own_name_on_connection(
+        c, proxy_name, Gio.BusNameOwnerFlags.DO_NOT_QUEUE, item_acquired, item_lost
+    )
+
+
+def watch_parent():
+    parent = os.environ.get("EGL_PROXY_LAUNCHER_PID")
+    if not parent:
+        return
+    try:
+        fd = os.pidfd_open(int(parent), 0)
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        poller.poll()
+        os.close(fd)
+        GLib.idle_add(loop.quit)
+    except (AttributeError, OSError, ValueError) as e:
+        print("PARENT WATCH ERROR", e, flush=True)
+        GLib.idle_add(loop.quit)
+
+
+def cleanup():
+    sock = state.get("ready_socket")
+    if sock:
+        sock.close()
+    path = os.environ.get("EGL_INLINE_HELPER_SOCKET")
+    if path and state.get("ready_stat"):
+        try:
+            current = os.lstat(path)
+            original = state["ready_stat"]
+            if stat.S_ISSOCK(current.st_mode) and (current.st_dev, current.st_ino) == (
+                original.st_dev,
+                original.st_ino,
+            ):
+                os.unlink(path)
+        except FileNotFoundError:
+            pass
+    directory = os.environ.get("EGL_PROXY_RUNTIME_DIR")
+    bus_path = os.environ.get("EGL_INLINE_PROXY_SOCKET")
+    if (
+        directory
+        and bus_path
+        and os.path.dirname(bus_path) == directory
+        and os.path.basename(bus_path) == "bus.sock"
+    ):
+        try:
+            os.unlink(bus_path)
+        except FileNotFoundError:
+            pass
+    if directory:
+        try:
+            os.rmdir(directory)
+        except OSError:
+            pass
+
+
+signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(loop.quit))
+signal.signal(signal.SIGINT, lambda *_: GLib.idle_add(loop.quit))
+threading.Thread(target=watch_parent, daemon=True).start()
+Gio.bus_own_name(
+    Gio.BusType.SESSION,
+    watcher_alias,
+    Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+    acquired,
+    alias_acquired,
+    alias_lost,
+)
+try:
+    loop.run()
+finally:
+    cleanup()

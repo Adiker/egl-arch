@@ -16,7 +16,9 @@ for file in \
   opt/epic-games-launcher/lib/epic-games-launcher/resources/ThirdPartyNotices.txt \
   usr/lib/epic-games-launcher/egl-proton-hook \
   usr/lib/epic-games-launcher/egl-proton-router \
+  usr/lib/epic-games-launcher/egl-ksni-proxy \
   usr/lib/epic-games-launcher/tray/libayatana-appindicator3.so.1 \
+  usr/lib/epic-games-launcher/tray/libegl-ksni-proxy.so \
   usr/lib/systemd/user/egl-fedora-proton-hook.path \
   usr/lib/systemd/user/egl-fedora-proton-hook.service \
   usr/share/applications/EpicGamesLauncher.desktop \
@@ -42,9 +44,9 @@ if find "$work" -name '*update*' -o -name '*.rpm' | grep -q .; then
   echo 'Unexpected updater or RPM in package' >&2
   exit 1
 fi
-# Only the Epic EOS library and our tray shim may be shipped as libraries.
-[[ $(find "$work/opt" "$work/usr/lib/epic-games-launcher" -type f -name '*.so*' | wc -l) == 2 ]]
-for dep in gtk3 gtk4 webkit2gtk-4.1 libsoup3 glib2 dconf libayatana-appindicator libadwaita libnotify; do
+# Only Epic's EOS library and our two tray adapters may be shipped.
+[[ $(find "$work/opt" "$work/usr/lib/epic-games-launcher" -type f -name '*.so*' | wc -l) == 3 ]]
+for dep in gtk3 gtk4 webkit2gtk-4.1 libsoup3 glib2 dconf libayatana-appindicator libadwaita libnotify libelf python-gobject; do
   grep -qxF "depend = $dep" "$work/.PKGINFO"
 done
 if grep -Eq '^depend = (dnf|rpm|wine|xorg-xwayland)([<>=]|$)' "$work/.PKGINFO"; then

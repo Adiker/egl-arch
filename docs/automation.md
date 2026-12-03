@@ -20,8 +20,11 @@ An unprivileged builder runs makepkg source verification, the full build and
 shell/Rust tests inside Arch. Desktop validation, ShellCheck, namcap (with the
 documented `/opt` exception), package layout and Epic byte comparisons must pass.
 The built package is installed only inside the disposable CI container to check
-file integrity, linkage and the Proton panel's CLI. No GUI or actual game launch
-is claimed by CI.
+file integrity, linkage and the Proton panel's CLI. The installed wrapper also
+starts the actual Epic binary in a private D-Bus session and Xvfb with a fresh
+profile. The test checks the tray menu, original actions and that the Proton
+action opens the packaged chooser window. Failure, timeout or inability to run this check blocks the
+automated release. CI does not test a signed-in profile or launch an actual game.
 
 After successful validation, a separate job with repository write permission
 commits only PKGBUILD and `.SRCINFO`. It refuses to push if `main` changed during
