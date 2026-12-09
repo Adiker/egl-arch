@@ -51,7 +51,23 @@ fi
 [[ $# == 1 && -x $1 ]] || { echo "Usage: $0 /absolute/path/to/EpicGamesLauncher" >&2; exit 2; }
 launcher=$(realpath "$1")
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# WebKit child processes can finish writing their profile just after the
+# launcher and the private D-Bus session exit. Retry only the teardown;
+# never rerun the probe or hide a persistent cleanup error.
+# shellcheck disable=SC2329 # Invoked by the EXIT trap.
+cleanup_work() {
+  local status=$1 attempt
+  for ((attempt=0; attempt<20; attempt++)); do
+    if rm -rf -- "$work" 2>/dev/null; then return "$status"; fi
+    sleep 0.1
+  done
+  if ! rm -rf -- "$work"; then
+    echo "Could not remove tray test directory: $work" >&2
+    if (( status == 0 )); then return 1; fi
+  fi
+  return "$status"
+}
+trap 'cleanup_work "$?"' EXIT
 mkdir -p "$work/home" "$work/run" "$work/bin"
 chmod 700 "$work/run"
 read -ra gio_flags <<<"$(pkg-config --cflags --libs gio-2.0)"
