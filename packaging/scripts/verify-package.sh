@@ -40,7 +40,8 @@ fi
 grep -qxF 'NoDisplay=true' "$work/usr/share/applications/epic-games-launcher.desktop"
 diff -u "$desktop" <(sed '/^NoDisplay=true$/d' "$work/usr/share/applications/epic-games-launcher.desktop")
 [[ ! -e $work/usr/lib/systemd/system && ! -e $work/usr/lib/systemd/user-preset ]]
-if find "$work" -name '*update*' -o -name '*.rpm' | grep -q .; then
+unexpected=$(find "$work" \( -name '*update*' -o -name '*.rpm' \) -print -quit)
+if [[ -n $unexpected ]]; then
   echo 'Unexpected updater or RPM in package' >&2
   exit 1
 fi
@@ -54,8 +55,9 @@ if grep -Eq '^depend = (dnf|rpm|wine|xorg-xwayland)([<>=]|$)' "$work/.PKGINFO"; 
   exit 1
 fi
 shim="$work/usr/lib/epic-games-launcher/tray/libayatana-appindicator3.so.1"
-readelf -d "$shim" | grep -qF '[/usr/lib/libayatana-appindicator3.so.1]'
-readelf -d "$shim" | grep -qF '[libegl-fedora-tray.so]'
+dynamic=$(readelf -d "$shim")
+grep -qF '[/usr/lib/libayatana-appindicator3.so.1]' <<< "$dynamic"
+grep -qF '[libegl-fedora-tray.so]' <<< "$dynamic"
 desktop-file-validate "$work"/usr/share/applications/*.desktop
 if [[ -n $original ]]; then
   cmp "$original/usr/bin/EpicGamesLauncher" "$work/opt/epic-games-launcher/bin/EpicGamesLauncher"
