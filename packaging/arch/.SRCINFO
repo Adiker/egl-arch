@@ -1,7 +1,7 @@
 pkgbase = epic-games-launcher-proton-bin
 	pkgdesc = Native Epic Games Launcher Preview with per-game Proton selection
 	pkgver = 0.131.0
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/Adiker/egl-arch
 	arch = x86_64
 	license = MIT
@@ -42,8 +42,8 @@ pkgbase = epic-games-launcher-proton-bin
 	options = !strip
 	options = !debug
 	source = EpicGamesLauncher-0.131.0+g4f9ec1e-x86_64.deb::https://content-download-egs.distro.on.epicgames.com/Builds/EGLv2/0.131.0%2Bg4f9ec1e/Linux/EpicGamesLauncher-x86_64.deb
-	source = https://github.com/Adiker/egl-arch/releases/download/v0.131.0-1/egl-arch-sources-0.131.0-1.tar.xz
+	source = https://github.com/Adiker/egl-arch/releases/download/v0.131.0-2/egl-arch-sources-0.131.0-2.tar.xz
 	sha256sums = bda138f650c913f0ff10a3cb1cd152b7d5bb3fb6d54dbdffaea4064581cafb4e
-	sha256sums = b53aa39fdb9e8b1f8df3772d57d7b0930839e4344fa414df7626aee388a17864
+	sha256sums = 4f6707481956593e835774c6e973d0651e5bbe949b3e0acaa59b2e37fe72e9d6
 
 pkgname = epic-games-launcher-proton-bin
