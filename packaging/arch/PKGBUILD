@@ -31,15 +31,44 @@ sha256sums=(
   'b53aa39fdb9e8b1f8df3772d57d7b0930839e4344fa414df7626aee388a17864' # port sources
 )
 
+# Verify Debian metadata without running maintainer scripts. The launcher
+# may store the User-Agent prefix and its version as separate strings.
+_verify_deb_version() {
+  local deb=$1 expected=$2 control_archive control
+  control_archive=$(ar t "$deb" | grep -Ex 'control\.tar(\.(gz|xz|zst))?') || {
+    printf 'Could not find a control archive in %s\n' "$deb" >&2
+    return 1
+  }
+  if [[ $control_archive == *$'\n'* ]]; then
+    printf 'Multiple control archives in %s\n' "$deb" >&2
+    return 1
+  fi
+  control=$(ar p "$deb" "$control_archive" | bsdtar -xOf - --include control --include ./control) || return 1
+  if ! awk -v expected="$expected" '
+    /^[^[:space:]]/ && tolower($1) == "version:" {
+      count++
+      if (NF == 2 && $2 == expected) matched++
+    }
+    END { exit !(count == 1 && matched == 1) }
+  ' <<< "$control"; then
+    printf 'Expected exactly one DEB Version field matching %s in %s\n' "$expected" "$deb" >&2
+    return 1
+  fi
+}
+
 prepare() {
   local deb="EpicGamesLauncher-${pkgver}+g${_epic_gitrev}-${CARCH}.deb"
-  local data_archive
+  local data_archive version="${pkgver}+g${_epic_gitrev}"
+  _verify_deb_version "$deb" "$version" || return 1
   data_archive=$(ar t "$deb" | grep -Ex 'data\.tar\.(gz|xz|zst)')
   [[ -n $data_archive && $data_archive != *$'\n'* ]]
   rm -rf -- "$srcdir/appdir"
   mkdir -p appdir
   ar p "$deb" "$data_archive" | bsdtar -xf - -C appdir
-  grep -aqF "EpicGamesLauncher/${pkgver}+g${_epic_gitrev}" appdir/usr/bin/EpicGamesLauncher
+  if ! grep -aqF -- "$version" appdir/usr/bin/EpicGamesLauncher; then
+    printf 'Expected launcher version %s in the DEB payload\n' "$version" >&2
+    return 1
+  fi
 
   cd egl-arch/proton-gui
   export CARGO_HOME="$srcdir/cargo-home"
