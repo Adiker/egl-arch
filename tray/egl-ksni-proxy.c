@@ -146,6 +146,47 @@ static int find_base(struct dl_phdr_info *info, size_t size, void *data) {
   }
   return 0;
 }
+static int is_tray_run_symbol(const char *name) {
+  static const char legacy[] = "_ZN4ksni7service3run";
+  if (!name)
+    return 0;
+  if (!strncmp(name, legacy, sizeof legacy - 1))
+    return 1;
+  if (strncmp(name, "_R", 2))
+    return 0;
+
+  /* Rust v0: nested closures (NC), optional generic instantiation (I),
+   * then the value, module and crate path (NvNtC). Match the defining
+   * path, not incidental ksni types inside an unrelated symbol. */
+  name += 2;
+  int closure = 0;
+  while (!strncmp(name, "NC", 2)) {
+    closure = 1;
+    name += 2;
+  }
+  int generic = *name == 'I';
+  name += generic;
+  if (strncmp(name, "NvNtC", 5))
+    return 0;
+  name += 5;
+  if (*name == 's') {
+    size_t n = strspn(++name,
+                       "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    if (name[n] != '_')
+      return 0;
+    name += n + 1;
+  }
+  static const char path[] = "4ksni7service3run";
+  if (strncmp(name, path, sizeof path - 1))
+    return 0;
+  name += sizeof path - 1;
+  if (generic)
+    return *name != '\0'; /* Generic argument encoding follows the path. */
+  if (closure)
+    return *name == 's' || (*name >= '0' && *name <= '9');
+  return !*name || *name == '.' || *name == 'C';
+}
+
 static int load_tray_symbols(void) {
   if (elf_version(EV_CURRENT) == EV_NONE)
     return -1;
@@ -174,7 +215,7 @@ static int load_tray_symbols(void) {
           GELF_ST_TYPE(sym.st_info) != STT_FUNC || !sym.st_size)
         continue;
       const char *name = elf_strptr(elf, sh.sh_link, sym.st_name);
-      if (name && !strncmp(name, "_ZN4ksni7service3run", 20)) {
+      if (is_tray_run_symbol(name)) {
         uintptr_t begin = base + sym.st_value, end = begin + sym.st_size;
         if (end > begin)
           ranges[ranges_count++] = (struct symbol_range){begin, end};

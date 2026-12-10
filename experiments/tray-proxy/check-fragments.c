@@ -17,6 +17,17 @@ static void *run_test(void *p) {
   return NULL;
 }
 int main(void) {
+  /* These paths mirror the legacy and v0 symbols in Epic's builds. */
+  assert(is_tray_run_symbol("_ZN4ksni7service3run28_$u7b$$u7b$closure$u7d$$u7d$17h85380aa94f67dc40E"));
+  assert(is_tray_run_symbol("_RNvNtC4ksni7service3run"));
+  assert(is_tray_run_symbol("_RNCINvNtCslCG2IaVyREO_4ksni7service3runNtNtNtCs6QPAqQHM9OX_9tray_icon13platform_impl8platform18StatusNotifierTrayE0BH_"));
+  assert(is_tray_run_symbol("_RNCNCNCNCINvNtCslCG2IaVyREO_4ksni7service3runNtNtNtCs6QPAqQHM9OX_9tray_icon13platform_impl8platform18StatusNotifierTrayE0s5_000BN_"));
+  assert(!is_tray_run_symbol(NULL));
+  assert(!is_tray_run_symbol("_RNvNtCsabc4ksni7service3run"));
+  assert(!is_tray_run_symbol("_RNvNtCsabc_5ksni27service3run"));
+  assert(!is_tray_run_symbol("_RNvNtCsabc_4ksni7service7runaway"));
+  assert(!is_tray_run_symbol("_RNvINvNtC4core3ptr13drop_in_placeINvNtC4ksni7service3runEE"));
+  puts("Legacy and v0 ksni run symbols recognized; unrelated paths rejected");
   helper_check = ready;
   fallback_start = fallback_ready;
   int in[2], out[2];
