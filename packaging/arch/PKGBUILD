@@ -1,9 +1,9 @@
 # Maintainer: Adiker (https://aur.archlinux.org/account/Adiker)
 # Unofficial native Epic Games Launcher Preview; upstream binaries are unmodified.
 pkgname=epic-games-launcher-proton-bin
-pkgver=0.134.0
+pkgver=0.135.0
 pkgrel=1
-_epic_gitrev=bf12404
+_epic_gitrev=3516e57
 pkgdesc='Native Epic Games Launcher Preview with per-game Proton selection'
 arch=('x86_64')
 url='https://github.com/Adiker/egl-arch'
@@ -27,7 +27,7 @@ source=(
 )
 noextract=("EpicGamesLauncher-${pkgver}+g${_epic_gitrev}-${CARCH}.deb")
 sha256sums=(
-  'a136a88c211427a31195cfe50b817998bd5a919959ae650f2f55a1c88d2da856'
+  '0d7c0f5e730578d50acfd02f37173ecbd10421b2d49b355e776da16d6c68e4a5'
   '4f6707481956593e835774c6e973d0651e5bbe949b3e0acaa59b2e37fe72e9d6' # port sources
 )
 
